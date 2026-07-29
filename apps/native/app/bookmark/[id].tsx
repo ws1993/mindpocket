@@ -1,6 +1,11 @@
 import { Ionicons } from "@expo/vector-icons"
+import {
+  hasPlatformIcon,
+  PLATFORM_CONFIG,
+  PlatformIcon as PlatformBrandIcon,
+} from "@repo/icons/native"
 import { useLocalSearchParams, useRouter } from "expo-router"
-import { Fragment, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
@@ -30,6 +35,16 @@ interface BookmarkDetail {
   tags: Array<{ id: string; name: string; color: string | null }>
 }
 
+function getBookmarkLoadError(err: unknown): { redirectToLogin: boolean; message: string } {
+  if (err instanceof ApiError && err.status === 401) {
+    return { redirectToLogin: true, message: "" }
+  }
+  if (err instanceof ApiError && err.status === 404) {
+    return { redirectToLogin: false, message: "收藏不存在" }
+  }
+  return { redirectToLogin: false, message: "加载失败" }
+}
+
 export default function BookmarkDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
@@ -46,7 +61,7 @@ export default function BookmarkDetailScreen() {
 
     async function load() {
       try {
-        const data = await requestJson<BookmarkDetail>(`/api/bookmarks/${encodeURIComponent(id!)}`)
+        const data = await requestJson<BookmarkDetail>(`/api/bookmarks/${encodeURIComponent(id)}`)
         if (!cancelled) {
           setBookmark(data)
         }
@@ -54,15 +69,12 @@ export default function BookmarkDetailScreen() {
         if (cancelled) {
           return
         }
-        if (err instanceof ApiError && err.status === 401) {
+        const handled = getBookmarkLoadError(err)
+        if (handled.redirectToLogin) {
           router.replace("/login")
           return
         }
-        if (err instanceof ApiError && err.status === 404) {
-          setError("收藏不存在")
-          return
-        }
-        setError("加载失败")
+        setError(handled.message)
       } finally {
         if (!cancelled) {
           setIsLoading(false)
@@ -154,9 +166,20 @@ export default function BookmarkDetailScreen() {
 
 function MetaRow({ bookmark }: { bookmark: BookmarkDetail }) {
   const date = new Date(bookmark.createdAt).toLocaleDateString("zh-CN")
+  const platformLabel = hasPlatformIcon(bookmark.platform)
+    ? PLATFORM_CONFIG[bookmark.platform].label
+    : bookmark.platform
+
   return (
     <View style={styles.metaRow}>
-      {bookmark.platform && <Text style={styles.metaText}>{bookmark.platform}</Text>}
+      {platformLabel && (
+        <View style={styles.metaItem}>
+          {hasPlatformIcon(bookmark.platform) && (
+            <PlatformBrandIcon color="#737373" platform={bookmark.platform} size={14} />
+          )}
+          <Text style={styles.metaText}>{platformLabel}</Text>
+        </View>
+      )}
       {bookmark.author && <Text style={styles.metaText}>{bookmark.author}</Text>}
       <Text style={styles.metaText}>{date}</Text>
     </View>
@@ -177,13 +200,7 @@ function TagList({ tags }: { tags: BookmarkDetail["tags"] }) {
 
 function MarkdownContent({ content }: { content: string }) {
   const elements = useMarkdown(content)
-  return (
-    <View style={{ marginTop: 16 }}>
-      {elements.map((el, i) => (
-        <Fragment key={`md-${i}`}>{el}</Fragment>
-      ))}
-    </View>
-  )
+  return <View style={{ marginTop: 16 }}>{elements}</View>
 }
 
 const styles = StyleSheet.create({
@@ -223,8 +240,14 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 12,
     marginTop: 12,
+  },
+  metaItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
   metaText: {
     fontSize: 13,

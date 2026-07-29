@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/breadcrumb"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar"
+import { useT } from "@/lib/i18n"
 
 interface DashboardData {
   totalBookmarks: number
@@ -25,6 +26,7 @@ interface DashboardData {
 }
 
 export default function DashboardPage() {
+  const t = useT()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [days, setDays] = useState(30)
@@ -53,21 +55,21 @@ export default function DashboardPage() {
   }, [])
 
   return (
-    <SidebarInset>
-      <header className="sticky top-0 flex h-14 shrink-0 items-center gap-2 bg-background">
+    <SidebarInset className="flex min-w-0 flex-col overflow-hidden">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 bg-background">
         <div className="flex flex-1 items-center gap-2 px-3">
           <SidebarTrigger />
           <Separator className="mr-2 data-[orientation=vertical]:h-4" orientation="vertical" />
           <Breadcrumb>
             <BreadcrumbList>
               <BreadcrumbItem>
-                <BreadcrumbPage className="line-clamp-1">数据看板</BreadcrumbPage>
+                <BreadcrumbPage className="line-clamp-1">{t.dashboard.title}</BreadcrumbPage>
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
         </div>
       </header>
-      <div className="flex flex-1 flex-col gap-4 p-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <DashboardContent
           data={data}
           days={days}
@@ -90,12 +92,13 @@ function DashboardContent({
   loading: boolean
   onDaysChange: (d: number) => void
 }) {
+  const t = useT()
   if (loading && !data) {
     return <DashboardSkeleton />
   }
 
   if (!data) {
-    return <p className="text-muted-foreground text-center">暂无数据</p>
+    return <p className="text-muted-foreground text-center">{t.dashboard.empty}</p>
   }
 
   return (

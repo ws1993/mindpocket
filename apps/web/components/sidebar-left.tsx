@@ -1,8 +1,26 @@
 "use client"
 
 import {
+  DndContext,
+  type DragEndEvent,
+  DragOverlay,
+  type DragStartEvent,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core"
+import {
+  arrayMove,
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
+import type { ChatItem, FolderItem } from "@repo/types"
+import {
   Bookmark,
   Folder,
+  GripVertical,
   Import,
   LayoutDashboard,
   Loader2,
@@ -10,11 +28,12 @@ import {
   MoreHorizontal,
   Plus,
   Search,
+  SmilePlus,
   Sparkles,
   Trash2,
 } from "lucide-react"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import type * as React from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -26,7 +45,6 @@ import {
   XiaohongshuIcon,
 } from "@/components/icons/platform-icons"
 import { NavUser } from "@/components/nav-user"
-import { useSearchDialog } from "@/components/search/search-dialog-provider"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   DropdownMenu,
@@ -34,6 +52,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  EmojiPicker,
+  EmojiPickerContent,
+  EmojiPickerFooter,
+  EmojiPickerSearch,
+} from "@/components/ui/emoji-picker"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import {
   Sidebar,
   SidebarContent,
@@ -53,26 +78,7 @@ import {
   SidebarSeparator,
 } from "@/components/ui/sidebar"
 import { useT } from "@/lib/i18n"
-
-interface ChatItem {
-  id: string
-  title: string
-  createdAt: string
-}
-
-interface FolderItem {
-  id: string
-  name: string
-  emoji: string
-  sortOrder: number
-  items: { id: string; title: string }[]
-}
-
-interface UserInfo {
-  name: string
-  email: string
-  avatar: string
-}
+import { useChatStore, useFolderStore, useUIStore, useUserStore } from "@/stores"
 
 const socialLinks = [
   { name: "GitHub", icon: GithubIcon, url: "https://github.com/jihe520/mindpocket" },
@@ -88,75 +94,58 @@ const socialLinks = [
 
 export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  // 详情页改为查询参数路由（/chat?id=、/folders?id=、/bookmark?id=），高亮判断用 id 参数
+  const activeId = searchParams.get("id")
   const router = useRouter()
   const t = useT()
-  const { openSearchDialog } = useSearchDialog()
-  const [chats, setChats] = useState<ChatItem[]>([])
-  const [isLoadingChats, setIsLoadingChats] = useState(true)
-  const [folders, setFolders] = useState<FolderItem[]>([])
-  const [isLoadingFolders, setIsLoadingFolders] = useState(true)
-  const [userInfo, setUserInfo] = useState<UserInfo>({ name: "", email: "", avatar: "" })
+
+  // Zustand stores
+  const { openSearchDialog } = useUIStore()
+  const { showAllChats, setShowAllChats } = useUIStore()
+  const { userInfo, fetchUser } = useUserStore()
+  const {
+    chats,
+    isLoading: isLoadingChats,
+    fetchChats,
+    deleteChat: deleteChatFromStore,
+  } = useChatStore()
+  const {
+    folders,
+    isLoading: isLoadingFolders,
+    fetchFolders,
+    createFolder: createFolderInStore,
+    deleteFolder: deleteFolderFromStore,
+    updateFolderEmoji,
+    reorderFolders: reorderFoldersInStore,
+    moveBookmarkToFolder: moveBookmarkInStore,
+    removeBookmarkFromFolder,
+  } = useFolderStore()
+
   const [isCreatingFolder, setIsCreatingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState("")
   const newFolderInputRef = useRef<HTMLInputElement>(null)
-  const [showAllChats, setShowAllChats] = useState(false)
+
+  // dnd-kit state
+  const [activeDrag, setActiveDrag] = useState<{
+    type: "bookmark" | "folder"
+    id: string
+    title: string
+    emoji?: string
+  } | null>(null)
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
 
   // 初始加载文件夹和用户信息（只加载一次）
   useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const [foldersRes, userRes] = await Promise.all([fetch("/api/folders"), fetch("/api/user")])
-        if (cancelled) {
-          return
-        }
-
-        if (foldersRes.ok) {
-          const data = await foldersRes.json()
-          setFolders(data.folders)
-        }
-        if (userRes.ok) {
-          const data = await userRes.json()
-          setUserInfo(data)
-        }
-      } catch {
-        // silently fail
-      } finally {
-        if (!cancelled) {
-          setIsLoadingFolders(false)
-        }
-      }
-    }
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    fetchFolders()
+    fetchUser()
+  }, [fetchFolders, fetchUser])
 
   // 聊天记录随 pathname 变化重新加载
   useEffect(() => {
-    // pathname 变化时触发重新加载（如创建/删除聊天后）
-    const _path = pathname
-    let cancelled = false
-    async function load() {
-      try {
-        const res = await fetch("/api/history?limit=20")
-        if (res.ok && !cancelled) {
-          setChats((await res.json()).chats)
-        }
-      } catch {
-        // silently fail
-      } finally {
-        if (!cancelled) {
-          setIsLoadingChats(false)
-        }
-      }
-    }
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [pathname])
+    fetchChats(true) // Force refresh on pathname change
+  }, [fetchChats])
 
   const handleCreateFolder = useCallback(async () => {
     const name = newFolderName.trim()
@@ -165,26 +154,15 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
       setNewFolderName("")
       return
     }
-    try {
-      const res = await fetch("/api/folders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setFolders((prev) => [...prev, data.folder])
-        toast.success(t.sidebar.folderCreated)
-      } else {
-        toast.error(t.sidebar.folderCreateFailed)
-      }
-    } catch {
+    const folder = await createFolderInStore(name)
+    if (folder) {
+      toast.success(t.sidebar.folderCreated)
+    } else {
       toast.error(t.sidebar.folderCreateFailed)
-    } finally {
-      setIsCreatingFolder(false)
-      setNewFolderName("")
     }
-  }, [newFolderName, t])
+    setIsCreatingFolder(false)
+    setNewFolderName("")
+  }, [newFolderName, t, createFolderInStore])
 
   const handleDeleteChat = useCallback(
     async (e: React.MouseEvent, chatId: string) => {
@@ -197,8 +175,8 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
           body: JSON.stringify({ id: chatId }),
         })
         if (res.ok) {
-          setChats((prev) => prev.filter((c) => c.id !== chatId))
-          if (pathname === `/chat/${chatId}`) {
+          deleteChatFromStore(chatId)
+          if (pathname === "/chat" && activeId === chatId) {
             router.push("/chat")
           }
           toast.success(t.sidebar.chatDeleted)
@@ -207,29 +185,22 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
         toast.error(t.sidebar.chatDeleteFailed)
       }
     },
-    [pathname, router, t]
+    [pathname, activeId, router, t, deleteChatFromStore]
   )
 
   const handleDeleteFolder = useCallback(
     async (folderId: string) => {
-      try {
-        const res = await fetch("/api/folders", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: folderId }),
-        })
-        if (res.ok) {
-          setFolders((prev) => prev.filter((f) => f.id !== folderId))
-          if (pathname === `/folders/${folderId}`) {
-            router.push("/")
-          }
-          toast.success(t.sidebar.folderDeleted)
+      const success = await deleteFolderFromStore(folderId)
+      if (success) {
+        if (pathname === "/folders" && activeId === folderId) {
+          router.push("/")
         }
-      } catch {
+        toast.success(t.sidebar.folderDeleted)
+      } else {
         toast.error(t.sidebar.folderDeleteFailed)
       }
     },
-    [pathname, router, t]
+    [pathname, activeId, router, t, deleteFolderFromStore]
   )
 
   const handleDeleteBookmark = useCallback(
@@ -241,13 +212,13 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
           method: "DELETE",
         })
         if (res.ok) {
-          setFolders((prev) =>
-            prev.map((folder) => ({
-              ...folder,
-              items: folder.items.filter((item) => item.id !== bookmarkId),
-            }))
-          )
-          if (pathname === `/bookmark/${bookmarkId}`) {
+          // Remove from all folders
+          for (const folder of folders) {
+            if (folder.items.some((item) => item.id === bookmarkId)) {
+              removeBookmarkFromFolder(folder.id, bookmarkId)
+            }
+          }
+          if (pathname === "/bookmark" && activeId === bookmarkId) {
             router.push("/")
           }
           toast.success(t.sidebar.bookmarkDeleted)
@@ -258,7 +229,95 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
         toast.error(t.sidebar.bookmarkDeleteFailed)
       }
     },
-    [pathname, router, t]
+    [pathname, activeId, router, t, folders, removeBookmarkFromFolder]
+  )
+
+  const handleEmojiChange = useCallback(
+    async (folderId: string, emoji: string) => {
+      const success = await updateFolderEmoji(folderId, emoji)
+      if (!success) {
+        toast.error(t.sidebar.emojiChangeFailed)
+      }
+    },
+    [t, updateFolderEmoji]
+  )
+
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    const { active } = event
+    const data = active.data.current
+    if (data?.type === "bookmark") {
+      setActiveDrag({ type: "bookmark", id: active.id as string, title: data.title })
+    } else if (data?.type === "folder") {
+      setActiveDrag({
+        type: "folder",
+        id: active.id as string,
+        title: data.name,
+        emoji: data.emoji,
+      })
+    }
+  }, [])
+
+  const moveBookmarkToFolder = useCallback(
+    async (bookmarkId: string, sourceFolderId: string, targetFolderId: string, title: string) => {
+      const success = await moveBookmarkInStore(bookmarkId, sourceFolderId, targetFolderId, title)
+      if (success) {
+        toast.success(t.sidebar.bookmarkMoved)
+      } else {
+        toast.error(t.feedback.moveFailed)
+      }
+    },
+    [moveBookmarkInStore, t.feedback.moveFailed, t.sidebar.bookmarkMoved]
+  )
+
+  const reorderFolders = useCallback(
+    async (oldIndex: number, newIndex: number) => {
+      const reordered = arrayMove(folders, oldIndex, newIndex)
+      const success = await reorderFoldersInStore(reordered.map((f) => f.id))
+      if (!success) {
+        toast.error(t.feedback.sortFailed)
+      }
+    },
+    [folders, reorderFoldersInStore, t.feedback.sortFailed]
+  )
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      setActiveDrag(null)
+      const { active, over } = event
+      if (!over) {
+        return
+      }
+
+      const activeType = active.data.current?.type
+
+      if (activeType === "bookmark") {
+        const bookmarkId = active.data.current?.bookmarkId as string
+        const sourceFolderId = active.data.current?.folderId as string
+        const targetFolderId = over.data.current?.folderId as string
+
+        if (!targetFolderId || targetFolderId === sourceFolderId) {
+          return
+        }
+
+        moveBookmarkToFolder(
+          bookmarkId,
+          sourceFolderId,
+          targetFolderId,
+          active.data.current?.title || ""
+        )
+      }
+
+      if (activeType === "folder") {
+        const oldIndex = folders.findIndex((f) => f.id === active.id)
+        const newIndex = folders.findIndex((f) => f.id === over.id)
+        if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) {
+          return
+        }
+
+        reorderFolders(oldIndex, newIndex)
+      }
+    },
+    [folders, moveBookmarkToFolder, reorderFolders]
   )
 
   return (
@@ -364,7 +423,7 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
                 (showAllChats ? chats : chats.slice(0, 4)).map((chat) => (
                   <ChatMenuItem
                     chat={chat}
-                    isActive={pathname === `/chat/${chat.id}`}
+                    isActive={pathname === "/chat" && activeId === chat.id}
                     key={chat.id}
                     onDelete={(e) => handleDeleteChat(e, chat.id)}
                     t={t}
@@ -396,68 +455,94 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
             {t.sidebar.folders}
           </SidebarGroupLabel>
           <SidebarGroupContent>
-            <SidebarMenu>
-              {isLoadingFolders && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton disabled>
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>{t.common.loading}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-              {!isLoadingFolders && folders.length === 0 && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton disabled>
-                    <span className="text-muted-foreground text-xs">{t.sidebar.noFolders}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-              {!isLoadingFolders &&
-                folders.map((f) => (
-                  <FolderMenuItem
-                    folder={f}
-                    isActive={pathname === `/folders/${f.id}`}
-                    key={f.id}
-                    onDelete={() => handleDeleteFolder(f.id)}
-                    onDeleteBookmark={handleDeleteBookmark}
-                    t={t}
-                  />
-                ))}
+            <DndContext onDragEnd={handleDragEnd} onDragStart={handleDragStart} sensors={sensors}>
+              <SortableContext
+                items={[
+                  ...folders.map((f) => f.id),
+                  ...folders.flatMap((f) => f.items.map((item) => `bookmark-${item.id}`)),
+                ]}
+                strategy={verticalListSortingStrategy}
+              >
+                <SidebarMenu>
+                  {isLoadingFolders && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton disabled>
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>{t.common.loading}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
+                  {!isLoadingFolders && folders.length === 0 && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton disabled>
+                        <span className="text-muted-foreground text-xs">{t.sidebar.noFolders}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
+                  {!isLoadingFolders &&
+                    folders.map((f) => (
+                      <FolderMenuItem
+                        folder={f}
+                        isActive={pathname === "/folders" && activeId === f.id}
+                        key={f.id}
+                        onDelete={() => handleDeleteFolder(f.id)}
+                        onDeleteBookmark={handleDeleteBookmark}
+                        onEmojiChange={handleEmojiChange}
+                        t={t}
+                      />
+                    ))}
 
-              <SidebarMenuItem>
-                {isCreatingFolder ? (
-                  <div className="flex items-center gap-2 px-2 py-1">
-                    <span>📁</span>
-                    <input
-                      autoFocus
-                      className="h-6 flex-1 rounded border bg-transparent px-1 text-sm outline-none focus:border-sidebar-primary"
-                      onBlur={handleCreateFolder}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          handleCreateFolder()
-                        }
-                        if (e.key === "Escape") {
-                          setIsCreatingFolder(false)
-                          setNewFolderName("")
-                        }
-                      }}
-                      placeholder={t.sidebar.folderPlaceholder}
-                      ref={newFolderInputRef}
-                      value={newFolderName}
-                    />
+                  <SidebarMenuItem>
+                    {isCreatingFolder ? (
+                      <div className="flex items-center gap-2 px-2 py-1">
+                        <span>📁</span>
+                        <input
+                          autoFocus
+                          className="h-6 flex-1 rounded border bg-transparent px-1 text-sm outline-none focus:border-sidebar-primary"
+                          onBlur={handleCreateFolder}
+                          onChange={(e) => setNewFolderName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              handleCreateFolder()
+                            }
+                            if (e.key === "Escape") {
+                              setIsCreatingFolder(false)
+                              setNewFolderName("")
+                            }
+                          }}
+                          placeholder={t.sidebar.folderPlaceholder}
+                          ref={newFolderInputRef}
+                          value={newFolderName}
+                        />
+                      </div>
+                    ) : (
+                      <SidebarMenuButton
+                        className="text-sidebar-foreground/70"
+                        onClick={() => setIsCreatingFolder(true)}
+                      >
+                        <Plus className="size-4" />
+                        <span>{t.sidebar.newFolder}</span>
+                      </SidebarMenuButton>
+                    )}
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </SortableContext>
+
+              <DragOverlay>
+                {activeDrag ? (
+                  <div className="flex items-center gap-2 rounded-md bg-sidebar-accent px-3 py-1.5 text-sm shadow-md">
+                    {activeDrag.type === "folder" ? (
+                      <>
+                        <span>{activeDrag.emoji}</span>
+                        <span>{activeDrag.title}</span>
+                      </>
+                    ) : (
+                      <span className="truncate">{activeDrag.title}</span>
+                    )}
                   </div>
-                ) : (
-                  <SidebarMenuButton
-                    className="text-sidebar-foreground/70"
-                    onClick={() => setIsCreatingFolder(true)}
-                  >
-                    <Plus className="size-4" />
-                    <span>{t.sidebar.newFolder}</span>
-                  </SidebarMenuButton>
-                )}
-              </SidebarMenuItem>
-            </SidebarMenu>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
@@ -466,7 +551,7 @@ export function SidebarLeft({ ...props }: React.ComponentProps<typeof Sidebar>) 
 
       <SidebarFooter>
         {/* 用户信息 */}
-        <NavUser user={userInfo} />
+        <NavUser idBase="sidebar-left-nav-user" user={userInfo} />
 
         {/* 社交媒体链接 */}
         <div className="flex items-center justify-between ">
@@ -511,7 +596,7 @@ function ChatMenuItem({
       }}
     >
       <SidebarMenuButton asChild isActive={isActive}>
-        <Link href={`/chat/${chat.id}`}>
+        <Link href={`/chat?id=${chat.id}`}>
           <span className="truncate">{chat.title}</span>
         </Link>
       </SidebarMenuButton>
@@ -537,34 +622,83 @@ function FolderMenuItem({
   isActive,
   onDelete,
   onDeleteBookmark,
+  onEmojiChange,
   t,
 }: {
   folder: FolderItem
   isActive: boolean
   onDelete: () => void
   onDeleteBookmark: (e: React.MouseEvent, bookmarkId: string) => void
+  onEmojiChange: (folderId: string, emoji: string) => void
   t: ReturnType<typeof useT>
 }) {
   const [open, setOpen] = useState(false)
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
+  const emojiPickerOpenedAt = useRef(0)
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver } =
+    useSortable({
+      id: folder.id,
+      data: { type: "folder", name: folder.name, emoji: folder.emoji, folderId: folder.id },
+    })
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : undefined,
+  }
 
   return (
     <Collapsible className="group/collapsible">
-      <SidebarMenuItem>
-        <CollapsibleTrigger asChild>
-          <SidebarMenuButton
-            asChild
-            isActive={isActive}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setOpen(true)
-            }}
-          >
-            <Link href={`/folders/${folder.id}`}>
-              <span>{folder.emoji}</span>
-              <span>{folder.name}</span>
-            </Link>
-          </SidebarMenuButton>
-        </CollapsibleTrigger>
+      <SidebarMenuItem ref={setNodeRef} style={style}>
+        <Popover
+          onOpenChange={(v) => {
+            if (!v && Date.now() - emojiPickerOpenedAt.current < 300) {
+              return
+            }
+            setEmojiPickerOpen(v)
+          }}
+          open={emojiPickerOpen}
+        >
+          <CollapsibleTrigger asChild>
+            <SidebarMenuButton
+              asChild
+              className={
+                isOver && !isDragging ? "ring-2 ring-primary/50 bg-sidebar-accent" : undefined
+              }
+              isActive={isActive}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setOpen(true)
+              }}
+            >
+              <Link href={`/folders?id=${folder.id}`}>
+                <PopoverAnchor asChild>
+                  <span
+                    className="cursor-grab active:cursor-grabbing"
+                    {...attributes}
+                    {...listeners}
+                  >
+                    {folder.emoji}
+                  </span>
+                </PopoverAnchor>
+                <span>{folder.name}</span>
+              </Link>
+            </SidebarMenuButton>
+          </CollapsibleTrigger>
+          <PopoverContent align="start" className="w-fit p-0" side="right">
+            <EmojiPicker
+              className="h-[342px]"
+              onEmojiSelect={({ emoji }) => {
+                onEmojiChange(folder.id, emoji)
+                setEmojiPickerOpen(false)
+              }}
+            >
+              <EmojiPickerSearch />
+              <EmojiPickerContent />
+              <EmojiPickerFooter />
+            </EmojiPicker>
+          </PopoverContent>
+        </Popover>
         <DropdownMenu onOpenChange={setOpen} open={open}>
           <DropdownMenuTrigger asChild>
             <SidebarMenuAction className="opacity-0 group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 data-[state=open]:opacity-100">
@@ -572,6 +706,18 @@ function FolderMenuItem({
             </SidebarMenuAction>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="right">
+            <DropdownMenuItem
+              onClick={() => {
+                setOpen(false)
+                setTimeout(() => {
+                  emojiPickerOpenedAt.current = Date.now()
+                  setEmojiPickerOpen(true)
+                }, 150)
+              }}
+            >
+              <SmilePlus />
+              <span>{t.sidebar.changeEmoji}</span>
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={onDelete} variant="destructive">
               <Trash2 />
               <span>{t.sidebar.deleteFolder}</span>
@@ -583,6 +729,7 @@ function FolderMenuItem({
             {folder.items.map((item) => (
               <BookmarkMenuItem
                 bookmark={item}
+                folderId={folder.id}
                 key={item.id}
                 onDelete={(e) => onDeleteBookmark(e, item.id)}
                 t={t}
@@ -597,14 +744,21 @@ function FolderMenuItem({
 
 function BookmarkMenuItem({
   bookmark,
+  folderId,
   onDelete,
   t,
 }: {
   bookmark: { id: string; title: string }
+  folderId: string
   onDelete: (e: React.MouseEvent) => void
   t: ReturnType<typeof useT>
 }) {
   const [open, setOpen] = useState(false)
+  const { attributes, listeners, setNodeRef, isDragging } = useSortable({
+    id: `bookmark-${bookmark.id}`,
+    data: { type: "bookmark", bookmarkId: bookmark.id, folderId, title: bookmark.title },
+    disabled: false,
+  })
 
   return (
     <SidebarMenuSubItem
@@ -612,15 +766,20 @@ function BookmarkMenuItem({
         e.preventDefault()
         setOpen(true)
       }}
+      ref={setNodeRef}
+      style={{ opacity: isDragging ? 0.5 : undefined }}
     >
       <SidebarMenuSubButton asChild>
-        <Link href={`/bookmark/${bookmark.id}`}>
+        <Link href={`/bookmark?id=${bookmark.id}`}>
+          <span className="cursor-grab active:cursor-grabbing" {...attributes} {...listeners}>
+            <GripVertical className="size-3 text-muted-foreground" />
+          </span>
           <span>{bookmark.title}</span>
         </Link>
       </SidebarMenuSubButton>
       <DropdownMenu onOpenChange={setOpen} open={open}>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuAction className="opacity-0 group-focus-within/menu-sub-item:opacity-100 group-hover/menu-sub-item:opacity-100 data-[state=open]:opacity-100">
+          <SidebarMenuAction className="-right-5 opacity-0 group-focus-within/menu-sub-item:opacity-100 group-hover/menu-sub-item:opacity-100 data-[state=open]:opacity-100">
             <MoreHorizontal className="size-3" />
           </SidebarMenuAction>
         </DropdownMenuTrigger>

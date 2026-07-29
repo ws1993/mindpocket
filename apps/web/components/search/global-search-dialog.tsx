@@ -1,5 +1,6 @@
 "use client"
 
+import { SEARCH_MODES, type SearchMatchReason, type SearchResultItem } from "@repo/types"
 import { Globe, Hash, Loader2, Sparkles } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -13,30 +14,15 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { useT } from "@/lib/i18n"
-import type { SearchMatchReason, SearchMode } from "@/lib/search/types"
-import { useSearchDialog } from "./search-dialog-provider"
-
-interface SearchResult {
-  id: string
-  title: string
-  description: string | null
-  url: string | null
-  type: string
-  folderName: string | null
-  folderEmoji: string | null
-  createdAt: string
-  score: number
-  matchReasons: SearchMatchReason[]
-}
-
-const SEARCH_MODES: SearchMode[] = ["keyword", "semantic", "hybrid"]
+import { useUIStore } from "@/stores"
 
 export function GlobalSearchDialog() {
   const router = useRouter()
   const t = useT()
-  const { open, setOpen, mode, setMode } = useSearchDialog()
+  const { searchDialog, closeSearchDialog, setSearchMode } = useUIStore()
+  const { open, mode } = searchDialog
   const [input, setInput] = useState("")
-  const [results, setResults] = useState<SearchResult[]>([])
+  const [results, setResults] = useState<SearchResultItem[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [fallbackReason, setFallbackReason] = useState<string | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -96,7 +82,7 @@ export function GlobalSearchDialog() {
         }
 
         const data = (await response.json()) as {
-          items: SearchResult[]
+          items: SearchResultItem[]
           fallbackReason?: string
         }
 
@@ -121,30 +107,27 @@ export function GlobalSearchDialog() {
   return (
     <CommandDialog
       className="max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border-border/60 bg-background/95 p-0 shadow-2xl backdrop-blur-xl sm:max-w-[760px]"
-      contentId="global-search-dialog-content"
       description={t.searchDialog.description}
-      descriptionId="global-search-dialog-description"
-      onOpenChange={setOpen}
+      onOpenChange={closeSearchDialog}
       open={open}
       title={t.searchDialog.title}
-      titleId="global-search-dialog-title"
     >
       <Command className="bg-transparent" shouldFilter={false}>
         <div className="flex items-center gap-2 border-b border-border/60 pr-10 **:data-[slot=command-input-wrapper]:flex-1 **:data-[slot=command-input-wrapper]:border-none">
           <CommandInput
             onValueChange={(nextValue) => {
               if (nextValue.startsWith("/k ")) {
-                setMode("keyword")
+                setSearchMode("keyword")
                 setInput(nextValue.slice(3))
                 return
               }
               if (nextValue.startsWith("/s ")) {
-                setMode("semantic")
+                setSearchMode("semantic")
                 setInput(nextValue.slice(3))
                 return
               }
               if (nextValue.startsWith("/h ")) {
-                setMode("hybrid")
+                setSearchMode("hybrid")
                 setInput(nextValue.slice(3))
                 return
               }
@@ -162,7 +145,7 @@ export function GlobalSearchDialog() {
                     : "rounded-md px-2.5 py-1 text-muted-foreground text-xs transition hover:text-foreground"
                 }
                 key={itemMode}
-                onClick={() => setMode(itemMode)}
+                onClick={() => setSearchMode(itemMode)}
                 type="button"
               >
                 {modeLabels[itemMode]}
@@ -205,8 +188,8 @@ export function GlobalSearchDialog() {
                   className="items-start gap-3 rounded-md px-3 py-3"
                   key={item.id}
                   onSelect={() => {
-                    setOpen(false)
-                    router.push(`/bookmark/${item.id}`)
+                    closeSearchDialog()
+                    router.push(`/bookmark?id=${item.id}`)
                   }}
                   value={`${item.id}-${item.title}`}
                 >

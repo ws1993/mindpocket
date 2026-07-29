@@ -1,22 +1,13 @@
 "use client"
 
-import dynamic from "next/dynamic"
-import { GlobalSearchDialog } from "@/components/search/global-search-dialog"
-import { SearchDialogProvider } from "@/components/search/search-dialog-provider"
-import { SidebarProvider } from "@/components/ui/sidebar"
+import { AuthGuard } from "@/components/auth-guard"
+import { AppShell } from "./shell"
 
-const SidebarLeft = dynamic(() => import("@/components/sidebar-left").then((m) => m.SidebarLeft), {
-  ssr: false,
-})
-
+// 静态导出后由客户端守卫负责登录校验
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
-    <SidebarProvider>
-      <SearchDialogProvider>
-        <SidebarLeft />
-        {children}
-        <GlobalSearchDialog />
-      </SearchDialogProvider>
-    </SidebarProvider>
+    <AuthGuard>
+      <AppShell>{children}</AppShell>
+    </AuthGuard>
   )
 }

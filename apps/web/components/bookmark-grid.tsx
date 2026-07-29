@@ -1,30 +1,37 @@
 "use client"
 
-import { FileText, Grid3X3, Image, LayoutList, Link2, Loader2, Package, Video } from "lucide-react"
+import type { BookmarkItem, ViewMode } from "@repo/types"
+import {
+  ExternalLink,
+  FileText,
+  FolderInput,
+  Grid3X3,
+  Heart,
+  Image,
+  LayoutList,
+  Link2,
+  Loader2,
+  MoreHorizontal,
+  Package,
+  Video,
+} from "lucide-react"
 import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
-import { BookmarkCard, type BookmarkItem } from "@/components/bookmark-card"
+import { BookmarkCard } from "@/components/bookmark-card"
 import { hasPlatformIcon, PLATFORM_CONFIG, PlatformIcon } from "@/components/icons/platform-icons"
+import { MoveToFolderDialog } from "@/components/move-to-folder-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { useBookmarkStore, useUIStore } from "@/stores"
 
-const typeFilters = [
-  { value: "all", label: "全部", icon: null },
-  { value: "link", label: "链接", icon: Link2 },
-  { value: "article", label: "文章", icon: FileText },
-  { value: "video", label: "视频", icon: Video },
-  { value: "image", label: "图片", icon: Image },
-] as const
-
-const platformFilters = [
-  { value: "all", label: "全部" },
-  { value: "wechat", label: "微信" },
-  { value: "xiaohongshu", label: "小红书" },
-  { value: "bilibili", label: "哔哩哔哩" },
-] as const
-
-type ViewMode = "grid" | "list"
 const LIST_SKELETON_KEYS = [
   "list-skeleton-1",
   "list-skeleton-2",
@@ -45,59 +52,17 @@ const GRID_SKELETON_KEYS = [
 ]
 
 export function BookmarkGrid({ refreshKey, folderId }: { refreshKey?: number; folderId?: string }) {
-  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [total, setTotal] = useState(0)
-  const [hasMore, setHasMore] = useState(false)
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const t = useT()
+  const { bookmarks, filters, pagination, isLoading, isLoadingMore, fetchBookmarks, setFilters } =
+    useBookmarkStore()
+  const { bookmarkViewMode, setBookmarkViewMode } = useUIStore()
 
-  const [activeType, setActiveType] = useState("all")
-  const [activePlatform, setActivePlatform] = useState("all")
-  const [viewMode, setViewMode] = useState<ViewMode>("grid")
-
-  const fetchBookmarks = useCallback(
-    async (offset = 0, append = false) => {
-      if (append) {
-        setIsLoadingMore(true)
-      } else {
-        setIsLoading(true)
-      }
-
-      try {
-        const params = new URLSearchParams()
-        if (activeType !== "all") {
-          params.set("type", activeType)
-        }
-        if (activePlatform !== "all") {
-          params.set("platform", activePlatform)
-        }
-        if (folderId) {
-          params.set("folderId", folderId)
-        }
-        params.set("limit", "20")
-        params.set("offset", String(offset))
-
-        const res = await fetch(`/api/bookmarks?${params}`)
-        if (res.ok) {
-          const data = await res.json()
-          setBookmarks((prev) => (append ? [...prev, ...data.bookmarks] : data.bookmarks))
-          setTotal(data.total)
-          setHasMore(data.hasMore)
-        }
-      } catch {
-        // silently fail
-      } finally {
-        setIsLoading(false)
-        setIsLoadingMore(false)
-      }
-    },
-    [activeType, activePlatform, folderId]
-  )
-
+  // Keep folder filter scoped to current page context.
   useEffect(() => {
-    fetchBookmarks()
-  }, [fetchBookmarks])
+    setFilters({ folderId })
+  }, [folderId, setFilters])
 
+  // Refresh when refreshKey changes
   useEffect(() => {
     if (refreshKey) {
       fetchBookmarks()
@@ -112,26 +77,26 @@ export function BookmarkGrid({ refreshKey, folderId }: { refreshKey?: number; fo
     <div className="flex flex-col gap-4">
       {/* 筛选栏 */}
       <FilterBar
-        activePlatform={activePlatform}
-        activeType={activeType}
-        onPlatformChange={setActivePlatform}
-        onTypeChange={setActiveType}
-        setViewMode={setViewMode}
-        total={total}
-        viewMode={viewMode}
+        activePlatform={filters.platform}
+        activeType={filters.type}
+        onPlatformChange={(platform) => setFilters({ platform })}
+        onTypeChange={(type) => setFilters({ type })}
+        setViewMode={setBookmarkViewMode}
+        total={pagination.total}
+        viewMode={bookmarkViewMode}
       />
 
       {/* 内容区域 */}
-      {isLoading && <LoadingSkeleton viewMode={viewMode} />}
+      {isLoading && <LoadingSkeleton viewMode={bookmarkViewMode} />}
       {!isLoading && bookmarks.length === 0 && <EmptyState />}
       {!isLoading && bookmarks.length > 0 && (
         <>
-          <BookmarkList bookmarks={bookmarks} viewMode={viewMode} />
-          {hasMore && (
+          <BookmarkList bookmarks={bookmarks} viewMode={bookmarkViewMode} />
+          {pagination.hasMore && (
             <div className="flex justify-center py-4">
               <Button disabled={isLoadingMore} onClick={handleLoadMore} variant="outline">
                 {isLoadingMore && <Loader2 className="mr-2 size-4 animate-spin" />}
-                加载更多
+                {t.bookmarkList.loadMore}
               </Button>
             </div>
           )}
@@ -158,6 +123,23 @@ function FilterBar({
   setViewMode: (mode: ViewMode) => void
   total: number
 }) {
+  const t = useT()
+  const typeFilters = [
+    { value: "all", label: t.bookmarkList.typeAll, icon: null },
+    { value: "link", label: t.bookmarkList.typeLink, icon: Link2 },
+    { value: "article", label: t.bookmarkList.typeArticle, icon: FileText },
+    { value: "video", label: t.bookmarkList.typeVideo, icon: Video },
+    { value: "image", label: t.bookmarkList.typeImage, icon: Image },
+  ] as const
+  const platformFilters = [
+    { value: "all", label: t.bookmarkList.platformAll },
+    { value: "wechat", label: t.bookmarkList.platformWechat },
+    { value: "xiaohongshu", label: t.bookmarkList.platformXiaohongshu },
+    { value: "bilibili", label: t.bookmarkList.platformBilibili },
+    { value: "twitter", label: t.bookmarkList.platformTwitter },
+    { value: "zhihu", label: t.bookmarkList.platformZhihu },
+  ] as const
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
@@ -177,7 +159,9 @@ function FilterBar({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground text-xs">{total} 条收藏</span>
+          <span className="text-muted-foreground text-xs">
+            {t.bookmarkList.totalCount.replace("{count}", String(total))}
+          </span>
           <div className="flex items-center rounded-md border">
             <Button
               className="size-8 rounded-r-none"
@@ -201,7 +185,7 @@ function FilterBar({
 
       <div className="flex items-center gap-1">
         {platformFilters.map((filter) => {
-          const config = filter.value !== "all" ? PLATFORM_CONFIG[filter.value] : null
+          const config = filter.value === "all" ? null : PLATFORM_CONFIG[filter.value]
           const Icon = config?.icon
           return (
             <Button
@@ -233,7 +217,7 @@ function BookmarkList({ bookmarks, viewMode }: { bookmarks: BookmarkItem[]; view
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {bookmarks.map((item) => (
         <BookmarkCard item={item} key={item.id} />
       ))}
@@ -242,6 +226,7 @@ function BookmarkList({ bookmarks, viewMode }: { bookmarks: BookmarkItem[]; view
 }
 
 function BookmarkListItem({ item }: { item: BookmarkItem }) {
+  const t = useT()
   const typeIcons: Record<string, typeof Link2> = {
     link: Link2,
     article: FileText,
@@ -249,6 +234,7 @@ function BookmarkListItem({ item }: { item: BookmarkItem }) {
     image: Image,
   }
   const TypeIcon = typeIcons[item.type] || Link2
+  const [moveDialogOpen, setMoveDialogOpen] = useState(false)
 
   let domain: string | null = null
   if (item.url) {
@@ -260,31 +246,70 @@ function BookmarkListItem({ item }: { item: BookmarkItem }) {
   }
 
   return (
-    <Link
-      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
-      href={`/bookmark/${item.id}`}
-    >
-      <TypeIcon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-      {item.folderName && (
-        <span className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-          <span>{item.folderEmoji}</span>
-          <span>{item.folderName}</span>
-        </span>
-      )}
-      {hasPlatformIcon(item.platform) ? (
-        <span className="hidden shrink-0 sm:inline">
-          <PlatformIcon platform={item.platform!} />
-        </span>
-      ) : (
-        domain && (
-          <span className="hidden shrink-0 text-muted-foreground text-xs sm:inline">{domain}</span>
-        )
-      )}
-      <span className="shrink-0 text-muted-foreground text-xs">
-        {new Date(item.createdAt).toLocaleDateString("zh-CN")}
-      </span>
-    </Link>
+    <>
+      <div className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+        <Link className="flex min-w-0 flex-1 items-center gap-3" href={`/bookmark?id=${item.id}`}>
+          <TypeIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+          {item.folderName && (
+            <span className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
+              <span>{item.folderEmoji}</span>
+              <span>{item.folderName}</span>
+            </span>
+          )}
+          {hasPlatformIcon(item.platform) ? (
+            <span className="hidden shrink-0 sm:inline">
+              <PlatformIcon platform={item.platform!} />
+            </span>
+          ) : (
+            domain && (
+              <span className="hidden shrink-0 text-muted-foreground text-xs sm:inline">
+                {domain}
+              </span>
+            )
+          )}
+          <span className="shrink-0 text-muted-foreground text-xs">
+            {new Date(item.createdAt).toLocaleDateString("zh-CN")}
+          </span>
+        </Link>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              className="size-7 shrink-0 opacity-0 group-hover:opacity-100"
+              size="icon"
+              variant="ghost"
+            >
+              <MoreHorizontal className="size-3.5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem asChild>
+              <a href={item.url || "#"} rel="noopener noreferrer" target="_blank">
+                <ExternalLink className="mr-2 size-3.5" />
+                {t.bookmark.openInNewTab}
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem>
+              <Heart className="mr-2 size-3.5" />
+              {item.isFavorite ? t.bookmark.removeFavorite : t.bookmark.addFavorite}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setMoveDialogOpen(true)}>
+              <FolderInput className="mr-2 size-3.5" />
+              {t.bookmark.moveToFolder}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <MoveToFolderDialog
+        bookmarkId={item.id}
+        currentFolderId={item.folderId}
+        onMoved={() => {
+          // no-op: list view doesn't track folder state locally
+        }}
+        onOpenChange={setMoveDialogOpen}
+        open={moveDialogOpen}
+      />
+    </>
   )
 }
 
@@ -300,12 +325,12 @@ function LoadingSkeleton({ viewMode }: { viewMode: ViewMode }) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {GRID_SKELETON_KEYS.map((key) => (
         <div className="flex flex-col gap-2" key={key}>
-          <Skeleton className="aspect-[16/9] w-full rounded-xl" />
-          <Skeleton className="h-4 w-3/4" />
-          <Skeleton className="h-3 w-1/2" />
+          <Skeleton className="aspect-[1.18] w-full rounded-2xl" />
+          <Skeleton className="h-5 w-4/5 rounded-full" />
+          <Skeleton className="h-4 w-3/5 rounded-full" />
         </div>
       ))}
     </div>
@@ -313,12 +338,13 @@ function LoadingSkeleton({ viewMode }: { viewMode: ViewMode }) {
 }
 
 function EmptyState() {
+  const t = useT()
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-20">
       <Package className="size-12 text-muted-foreground/40" />
       <div className="text-center">
-        <p className="font-medium text-muted-foreground">还没有任何收藏</p>
-        <p className="mt-1 text-muted-foreground/60 text-sm">开始收藏你喜欢的内容吧</p>
+        <p className="font-medium text-muted-foreground">{t.bookmarkList.emptyTitle}</p>
+        <p className="mt-1 text-muted-foreground/60 text-sm">{t.bookmarkList.emptyDescription}</p>
       </div>
     </div>
   )

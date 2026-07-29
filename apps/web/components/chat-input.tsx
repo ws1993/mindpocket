@@ -1,7 +1,7 @@
 "use client"
 
 import type { ChatStatus } from "ai"
-import { BookOpen } from "lucide-react"
+import { BookOpen, FolderTree } from "lucide-react"
 import {
   Attachment,
   AttachmentPreview,
@@ -25,6 +25,7 @@ import {
   usePromptInputAttachments,
 } from "@/components/ai-elements/prompt-input"
 import { ChatModelSelector } from "@/components/chat-model-selector"
+import { useT } from "@/lib/i18n"
 
 function AttachmentPreviewList() {
   const { files, remove } = usePromptInputAttachments()
@@ -57,6 +58,8 @@ export function ChatInput({
   onModelChange,
   useKnowledgeBase,
   onKnowledgeBaseChange,
+  useFolderTools,
+  onFolderToolsChange,
 }: {
   input: string
   setInput: (value: string) => void
@@ -67,7 +70,10 @@ export function ChatInput({
   onModelChange: (modelId: string) => void
   useKnowledgeBase: boolean
   onKnowledgeBaseChange: (value: boolean) => void
+  useFolderTools: boolean
+  onFolderToolsChange: (value: boolean) => void
 }) {
+  const t = useT()
   return (
     <div className="w-full px-4 pb-4">
       <PromptInput accept="image/*" multiple onSubmit={onSubmit}>
@@ -75,7 +81,7 @@ export function ChatInput({
         <PromptInputBody>
           <PromptInputTextarea
             onChange={(e) => setInput(e.target.value)}
-            placeholder="输入消息..."
+            placeholder={t.chatInput.placeholder}
             value={input}
           />
         </PromptInputBody>
@@ -84,18 +90,27 @@ export function ChatInput({
             <PromptInputActionMenu>
               <PromptInputActionMenuTrigger />
               <PromptInputActionMenuContent>
-                <PromptInputActionAddAttachments label="添加图片" />
+                <PromptInputActionAddAttachments label={t.chatInput.addImage} />
               </PromptInputActionMenuContent>
             </PromptInputActionMenu>
             <ChatModelSelector onModelChange={onModelChange} selectedModelId={selectedModelId} />
             <PromptInputButton
+              className={useFolderTools ? "bg-primary/10 text-primary" : ""}
+              onClick={() => onFolderToolsChange(!useFolderTools)}
+              size="sm"
+              tooltip={t.chatInput.folderTools}
+            >
+              <FolderTree className="size-4" />
+              <span className="text-xs">{t.chatInput.folderTools}</span>
+            </PromptInputButton>
+            <PromptInputButton
               className={useKnowledgeBase ? "bg-primary/10 text-primary" : ""}
               onClick={() => onKnowledgeBaseChange(!useKnowledgeBase)}
               size="sm"
-              tooltip="知识库"
+              tooltip={t.chatInput.knowledgeBase}
             >
               <BookOpen className="size-4" />
-              <span className="text-xs">知识库</span>
+              <span className="text-xs">{t.chatInput.knowledgeBase}</span>
             </PromptInputButton>
           </PromptInputTools>
           <PromptInputSubmit onStop={stop} status={status} />

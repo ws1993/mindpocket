@@ -2,25 +2,26 @@
 
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type UIMessage } from "ai"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input"
 import { ChatInput } from "@/components/chat-input"
 import { ChatMessages } from "@/components/chat-messages"
-import { DEFAULT_CHAT_MODEL } from "@/lib/ai/models"
+import { useT } from "@/lib/i18n"
+import { useChatStore } from "@/stores"
 
-function getGreeting(): string {
+function getGreeting(): "morning" | "afternoon" | "evening" | "lateNight" {
   const hour = new Date().getHours()
   if (hour >= 5 && hour < 12) {
-    return "早上好"
+    return "morning"
   }
   if (hour >= 12 && hour < 18) {
-    return "下午好"
+    return "afternoon"
   }
   if (hour >= 18 && hour < 23) {
-    return "晚上好"
+    return "evening"
   }
-  return "夜深了"
+  return "lateNight"
 }
 
 export function Chat({
@@ -32,15 +33,44 @@ export function Chat({
   initialMessages?: UIMessage[]
   autoResume?: boolean
 }) {
+  const t = useT()
   const [input, setInput] = useState("")
-  const [selectedModelId, setSelectedModelId] = useState(DEFAULT_CHAT_MODEL)
-  const [useKnowledgeBase, setUseKnowledgeBase] = useState(true)
+  const {
+    selectedModelId,
+    useKnowledgeBase,
+    useFolderTools,
+    setSelectedModelId,
+    setUseKnowledgeBase,
+    setUseFolderTools,
+  } = useChatStore()
   const hasReplacedUrl = useRef(false)
   const greeting = useMemo(() => getGreeting(), [])
   const selectedModelIdRef = useRef(selectedModelId)
   selectedModelIdRef.current = selectedModelId
   const useKnowledgeBaseRef = useRef(useKnowledgeBase)
   useKnowledgeBaseRef.current = useKnowledgeBase
+  const useFolderToolsRef = useRef(useFolderTools)
+  useFolderToolsRef.current = useFolderTools
+
+  // Fetch user's default chat model on mount (only if not already set)
+  useEffect(() => {
+    if (selectedModelId) {
+      return // Already have a model selected from persisted state
+    }
+    fetch("/api/ai-providers")
+      .then((res) => res.json())
+      .then((providers: Array<{ id: string; type: string; isDefault: boolean }>) => {
+        const defaultChat = providers.find((p) => p.type === "chat" && p.isDefault)
+        const firstChat = providers.find((p) => p.type === "chat")
+        const model = defaultChat || firstChat
+        if (model) {
+          setSelectedModelId(model.id)
+        }
+      })
+      .catch(() => {
+        // ignore fetch errors
+      })
+  }, [selectedModelId, setSelectedModelId])
 
   const transport = useMemo(
     () =>
@@ -49,6 +79,7 @@ export function Chat({
         body: () => ({
           selectedChatModel: selectedModelIdRef.current,
           useKnowledgeBase: useKnowledgeBaseRef.current,
+          useFolderTools: useFolderToolsRef.current,
         }),
       }),
     []
@@ -60,8 +91,12 @@ export function Chat({
     transport,
     experimental_throttle: 50,
     onError: (error) => {
-      toast.error("发送失败", {
-        description: error.message || "请稍后重试",
+      if (error.message?.includes("no_chat_model")) {
+        toast.error(t.settings.aiModelNoChatModel)
+        return
+      }
+      toast.error(t.chatMessages.sendFailed, {
+        description: error.message || t.chatMessages.retryLater,
       })
     },
   })
@@ -89,7 +124,7 @@ export function Chat({
       setInput("")
 
       if (!hasReplacedUrl.current && initialMessages.length === 0) {
-        window.history.replaceState({}, "", `/chat/${id}`)
+        window.history.replaceState({}, "", `/chat?id=${id}`)
         hasReplacedUrl.current = true
       }
     },
@@ -105,12 +140,13 @@ export function Chat({
           <div className="animate-in fade-in slide-in-from-bottom-4 w-full max-w-2xl duration-500">
             <div className="mb-6 text-center">
               <h1 className="bg-gradient-to-r from-foreground to-foreground/60 bg-clip-text font-bold text-3xl text-transparent">
-                {greeting}
+                {t.sidebar.greeting[greeting]}
               </h1>
-              <p className="mt-2 text-muted-foreground">有什么可以帮您的吗？</p>
+              <p className="mt-2 text-muted-foreground">{t.sidebar.greeting.subheading}</p>
             </div>
             <ChatInput
               input={input}
+              onFolderToolsChange={setUseFolderTools}
               onKnowledgeBaseChange={setUseKnowledgeBase}
               onModelChange={setSelectedModelId}
               onSubmit={handleSubmit}
@@ -118,6 +154,7 @@ export function Chat({
               setInput={setInput}
               status={status}
               stop={stop}
+              useFolderTools={useFolderTools}
               useKnowledgeBase={useKnowledgeBase}
             />
           </div>
@@ -127,6 +164,7 @@ export function Chat({
           <ChatMessages messages={messages} status={status} />
           <ChatInput
             input={input}
+            onFolderToolsChange={setUseFolderTools}
             onKnowledgeBaseChange={setUseKnowledgeBase}
             onModelChange={setSelectedModelId}
             onSubmit={handleSubmit}
@@ -134,6 +172,7 @@ export function Chat({
             setInput={setInput}
             status={status}
             stop={stop}
+            useFolderTools={useFolderTools}
             useKnowledgeBase={useKnowledgeBase}
           />
         </>
